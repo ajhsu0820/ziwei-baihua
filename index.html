@@ -698,13 +698,23 @@ var effectText={
 "名聲與貴人":"名聲貴人",
 "煩惱":"煩惱"
 };
+/* 祿忌同在整合：同一人事同時有福分與煩惱時，兩邊抽出只列一次，
+   段末合併一句；只有祿或只有忌的人事照舊分開寫 */
+var luPersons=effectPersons["福分與機會"]||[],jiPersons=effectPersons["煩惱"]||[];
+var bothPersons=luPersons.filter(function(person){return jiPersons.indexOf(person)>=0;})
+.slice().sort(function(a,b){return personOrder.indexOf(a)-personOrder.indexOf(b);});
+if(bothPersons.length){
+effectPersons["福分與機會"]=luPersons.filter(function(person){return bothPersons.indexOf(person)<0;});
+effectPersons["煩惱"]=jiPersons.filter(function(person){return bothPersons.indexOf(person)<0;});
+}
 var parts=effectOrder.filter(function(effect){return effectPersons[effect].length;}).map(function(effect){
 var persons=effectPersons[effect].slice().sort(function(a,b){return personOrder.indexOf(a)-personOrder.indexOf(b);});
 return (effectText[effect]||effect)+"在"+persons.join("、");
 });
-if(!parts.length){i=i;continue;}
+if(!parts.length&&!bothPersons.length){continue;}
 out.push(group.map(function(g){return g.basis;}).join("；"));
-out.push((period?"這"+period+"，":"")+parts.join("；"));
+if(parts.length)out.push((period?"這"+period+"，":"")+parts.join("；"));
+if(bothPersons.length)out.push("祿忌同在："+bothPersons.join("、")+"機會和煩惱一起來，有得也有失，重點在取捨");
 }
 return out.length?out.join("。")+"。":"";
 }
@@ -6350,20 +6360,37 @@ var stemIdx=(yinStemIdx+i)%10;
 var parts=[];
 var focus=filterDomains(PALACE_DOMAINS[ming.palaceName]||[],minor);
 if(focus.length)parts.push("重心在"+focus.join("、"));
+/* 祿忌同在整合：同人事同時有福分與煩惱只列一次，段末合併 */
+var luJi={};
 TYPES.forEach(function(type,ti){
-if(type!=="祿"&&type!=="忌")return;
-var star=SIHUA[stemIdx][ti];
-var targetBranch=starPalace[star];
-if(targetBranch==null)return;
-var target=byBranch[targetBranch];
-var relName=NAMES[mod12(mingBranch-targetBranch)];
-var domains=filterDomains(layeredDomains(target.palaceName,relName),minor);
-if(!domains.length)return;
-var label=type==="祿"?"福分":"煩惱";
-parts.push(mode==="detailed"
-?star+"化"+type+"入"+target.palaceName+"（流月"+relName+"），"+label+"在"+domains.join("、")
-:label+"在"+domains.join("、"));
+  if(type!=="祿"&&type!=="忌")return;
+  var star=SIHUA[stemIdx][ti];
+  var targetBranch=starPalace[star];
+  if(targetBranch==null)return;
+  var target=byBranch[targetBranch];
+  var relName=NAMES[mod12(mingBranch-targetBranch)];
+  var domains=filterDomains(layeredDomains(target.palaceName,relName),minor);
+  if(!domains.length)return;
+  luJi[type]={domains:domains,basis:star+"化"+type+"入"+target.palaceName+"（流月"+relName+"）"};
 });
+var luD=luJi["祿"]?luJi["祿"].domains:[],jiD=luJi["忌"]?luJi["忌"].domains:[];
+var bothD=luD.filter(function(d){return jiD.indexOf(d)>=0;});
+[["祿","福分",luD],["忌","煩惱",jiD]].forEach(function(e){
+  var rest=e[2].filter(function(d){return bothD.indexOf(d)<0;});
+  if(!rest.length)return;
+  parts.push(mode==="detailed"?luJi[e[0]].basis+"，"+e[1]+"在"+rest.join("、"):e[1]+"在"+rest.join("、"));
+});
+if(bothD.length){
+  if(mode==="detailed"){
+    var luRest=luD.filter(function(d){return bothD.indexOf(d)<0;});
+    var jiRest=jiD.filter(function(d){return bothD.indexOf(d)<0;});
+    var missing=[];
+    if(!luRest.length)missing.push(luJi["祿"].basis);
+    if(!jiRest.length)missing.push(luJi["忌"].basis);
+    if(missing.length)parts.push(missing.join("；"));
+  }
+  parts.push("祿忌同在："+bothD.join("、")+"有得有失");
+}
 var score=baseScore(chart,byBranch,mingBranch)
 +sihuaScore(starPalace,mingBranch,stemIdx,.8)
 +sihuaScore(starPalace,mingBranch,flowStemIdx,1);
@@ -7110,6 +7137,8 @@ function flowMonths(chart,year,mode){
     var parts=[];
     var focus=filterDomains(PALACE_DOMAINS[ming.palaceName]||[],minor);
     if(focus.length)parts.push("重心在"+focus.join("、"));
+    /* 祿忌同在整合：同人事同時有福分與煩惱只列一次，段末合併 */
+    var luJi={};
     TYPES.forEach(function(type,ti){
       if(type!=="祿"&&type!=="忌")return;
       var star=SIHUA[stemIdx][ti];
@@ -7119,11 +7148,26 @@ function flowMonths(chart,year,mode){
       var relName=NAMES[mod12(mingBranch-targetBranch)];
       var domains=filterDomains(layeredDomains(target.palaceName,relName),minor);
       if(!domains.length)return;
-      var label=type==="祿"?"福分":"煩惱";
-      parts.push(mode==="detailed"
-        ?star+"化"+type+"入"+target.palaceName+"（流月"+relName+"），"+label+"在"+domains.join("、")
-        :label+"在"+domains.join("、"));
+      luJi[type]={domains:domains,basis:star+"化"+type+"入"+target.palaceName+"（流月"+relName+"）"};
     });
+    var luD=luJi["祿"]?luJi["祿"].domains:[],jiD=luJi["忌"]?luJi["忌"].domains:[];
+    var bothD=luD.filter(function(d){return jiD.indexOf(d)>=0;});
+    [["祿","福分",luD],["忌","煩惱",jiD]].forEach(function(e){
+      var rest=e[2].filter(function(d){return bothD.indexOf(d)<0;});
+      if(!rest.length)return;
+      parts.push(mode==="detailed"?luJi[e[0]].basis+"，"+e[1]+"在"+rest.join("、"):e[1]+"在"+rest.join("、"));
+    });
+    if(bothD.length){
+      if(mode==="detailed"){
+        var luRest=luD.filter(function(d){return bothD.indexOf(d)<0;});
+        var jiRest=jiD.filter(function(d){return bothD.indexOf(d)<0;});
+        var missing=[];
+        if(!luRest.length)missing.push(luJi["祿"].basis);
+        if(!jiRest.length)missing.push(luJi["忌"].basis);
+        if(missing.length)parts.push(missing.join("；"));
+      }
+      parts.push("祿忌同在："+bothD.join("、")+"有得有失");
+    }
     var score=baseScore(mingBranch)
       +sihuaScore(mingBranch,stemIdx,.8)
       +sihuaScore(mingBranch,flowStemIdx,1);
