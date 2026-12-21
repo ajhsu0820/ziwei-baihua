@@ -7868,5 +7868,514 @@ new MutationObserver(function(){
 ensureButton();
 })();
 </script>
+<style>
+/* 出生地：國外出生換台灣時間（照主版本論法） */
+.zw-birthplace-box{margin-top:.75rem;border:1px solid var(--border,#ddd);border-radius:.75rem;background:var(--surface,#fff);padding:.75rem}
+.zw-birthplace-box[hidden]{display:none}
+.zw-birthplace-local{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}
+.zw-birthplace-local label{display:flex;flex-direction:column;gap:.25rem;font-size:.875rem}
+.zw-birthplace-local input,.zw-birthplace-select{border-radius:.5rem;border:1px solid var(--border,#ddd);background:var(--surface,#fff);color:var(--text,#1c1c1e);padding:.5rem .75rem;font:inherit}
+.zw-birthplace-note{margin:.6rem 0 0;font-size:.85rem;line-height:1.6;color:var(--dim,#6b7280)}
+.zw-birthplace-note:empty{display:none}
+#zw-birthplace-note{margin-top:.6rem}
+.zw-cp-birthplace-box{margin-top:.6rem}
+.zw-cp-birthplace-box[hidden]{display:none}
+section[aria-label="命盤"] .zw-center>.zw-birthplace-center{font-size:1.65cqw!important;color:#6b7280;white-space:nowrap}
+</style>
+<script>
+(function(){
+"use strict";
+/* 出生地（同步主版本）：預設台灣不校正；國外出生照 Hsu 論法，
+   當地出生日期時間自動換算成台灣時間再排盤，含出生當時的歷史
+   時差與夏令時間（Intl 時區資料）。換算不偷偷改：表單與盤面
+   中央都註明出生地與已換台灣時間；真太陽時不校正，接近時辰
+   交界時提醒。合盤甲乙同樣可選出生地。 */
+var PLACES=[
+["taiwan","台灣","Asia/Taipei",""],
+["tokyo","日本・東京","Asia/Tokyo","亞洲"],
+["seoul","韓國・首爾","Asia/Seoul","亞洲"],
+["shanghai","中國・上海／北京","Asia/Shanghai","亞洲"],
+["hongkong","香港","Asia/Hong_Kong","亞洲"],
+["singapore","新加坡","Asia/Singapore","亞洲"],
+["kualalumpur","馬來西亞・吉隆坡","Asia/Kuala_Lumpur","亞洲"],
+["manila","菲律賓・馬尼拉","Asia/Manila","亞洲"],
+["bangkok","泰國・曼谷","Asia/Bangkok","亞洲"],
+["hanoi","越南・河內","Asia/Ho_Chi_Minh","亞洲"],
+["jakarta","印尼・雅加達","Asia/Jakarta","亞洲"],
+["delhi","印度・新德里","Asia/Kolkata","亞洲"],
+["dubai","阿聯・杜拜","Asia/Dubai","亞洲"],
+["sydney","澳洲・雪梨","Australia/Sydney","大洋洲"],
+["melbourne","澳洲・墨爾本","Australia/Melbourne","大洋洲"],
+["brisbane","澳洲・布里斯本","Australia/Brisbane","大洋洲"],
+["perth","澳洲・伯斯","Australia/Perth","大洋洲"],
+["auckland","紐西蘭・奧克蘭","Pacific/Auckland","大洋洲"],
+["losangeles","美國・洛杉磯／舊金山／西雅圖","America/Los_Angeles","北美洲"],
+["vancouver","加拿大・溫哥華","America/Vancouver","北美洲"],
+["denver","美國・丹佛","America/Denver","北美洲"],
+["chicago","美國・芝加哥","America/Chicago","北美洲"],
+["newyork","美國・紐約／加拿大・多倫多","America/New_York","北美洲"],
+["mexicocity","墨西哥・墨西哥城","America/Mexico_City","北美洲"],
+["saopaulo","巴西・聖保羅","America/Sao_Paulo","南美洲"],
+["london","英國・倫敦","Europe/London","歐洲"],
+["paris","法國・巴黎／德國・柏林","Europe/Paris","歐洲"],
+["zurich","瑞士・蘇黎世","Europe/Zurich","歐洲"],
+["amsterdam","荷蘭・阿姆斯特丹","Europe/Amsterdam","歐洲"],
+["madrid","西班牙・馬德里","Europe/Madrid","歐洲"],
+["rome","義大利・羅馬","Europe/Rome","歐洲"],
+["moscow","俄羅斯・莫斯科","Europe/Moscow","歐洲"],
+["istanbul","土耳其・伊斯坦堡","Europe/Istanbul","歐洲"],
+["cairo","埃及・開羅","Africa/Cairo","非洲"],
+["johannesburg","南非・約翰尼斯堡","Africa/Johannesburg","非洲"]
+];
+var PLACE_MAP={};
+PLACES.forEach(function(p){PLACE_MAP[p[0]]={value:p[0],label:p[1],tz:p[2],group:p[3]};});
+function pad(n){return String(n).padStart(2,"0");}
+function validDateTime(date,time){
+  return /^\d{4}-\d{2}-\d{2}$/.test(date||"")&&/^\d{2}:\d{2}/.test(time||"");
+}
+function wallParts(instant,tz){
+  var parts={};
+  new Intl.DateTimeFormat("en-US",{timeZone:tz,year:"numeric",month:"2-digit",
+    day:"2-digit",hour:"2-digit",minute:"2-digit",second:"2-digit",hourCycle:"h23"})
+    .formatToParts(instant).forEach(function(p){parts[p.type]=Number(p.value);});
+  if(parts.hour===24)parts.hour=0;
+  return parts;
+}
+function zonedToUtc(date,time,tz){
+  var d=date.split("-").map(Number),t=time.split(":").map(Number);
+  var wall=Date.UTC(d[0],d[1]-1,d[2],t[0],t[1]||0,0);
+  var utc=wall;
+  for(var i=0;i<3;i++){
+    var p=wallParts(new Date(utc),tz);
+    var asUtc=Date.UTC(p.year,p.month-1,p.day,p.hour,p.minute,p.second||0);
+    var next=wall-(asUtc-utc);
+    if(next===utc)break;
+    utc=next;
+  }
+  return new Date(utc);
+}
+function convert(date,time,placeValue){
+  var place=PLACE_MAP[placeValue]||PLACE_MAP.taiwan;
+  if(place.value==="taiwan"||!validDateTime(date,time)){
+    return{date:date,time:(time||"").slice(0,5),place:place};
+  }
+  var utc=zonedToUtc(date,time,place.tz);
+  var p=wallParts(utc,"Asia/Taipei");
+  return{
+    date:p.year+"-"+pad(p.month)+"-"+pad(p.day),
+    time:pad(p.hour)+":"+pad(p.minute),
+    place:place,utc:utc.toISOString()
+  };
+}
+window.__zwBirthplace={convert:convert,places:PLACES};
+function optionsHtml(){
+  var html="",group=null;
+  PLACES.forEach(function(p){
+    if(p[3]!==group){
+      if(group!==null)html+="</optgroup>";
+      group=p[3];
+      if(group)html+='<optgroup label="'+group+'">';
+    }
+    html+='<option value="'+p[0]+'">'+p[1]+"</option>";
+  });
+  if(group)html+="</optgroup>";
+  return html;
+}
+function setNative(el,value){
+  if(!el||el.value===value)return;
+  var proto=el.tagName==="SELECT"?HTMLSelectElement.prototype:HTMLInputElement.prototype;
+  Object.getOwnPropertyDescriptor(proto,"value").set.call(el,value);
+  el.dispatchEvent(new Event("input",{bubbles:true}));
+  el.dispatchEvent(new Event("change",{bubbles:true}));
+}
+function nearBoundary(time){
+  if(!/^\d{2}:\d{2}/.test(time||""))return false;
+  var mins=Number(time.slice(0,2))*60+Number(time.slice(3,5));
+  var r=((mins-60)%120+120)%120;
+  return Math.min(r,120-r)<=20;
+}
+var BOUNDARY="出生時間接近時辰交界，真太陽時未校正，可能差一個時辰，建議核對出生時間。";
+function noteText(place,localDate,localTime,conv){
+  var s="出生地"+place.label+"，當地 "+localDate+" "+localTime
+    +"，已換台灣時間 "+conv.date+" "+conv.time+" 排盤。";
+  if(nearBoundary(conv.time))s+=BOUNDARY;
+  return s;
+}
+
+/* ---------- 命盤主表單 ---------- */
+var mainPlace="taiwan",mainApplying=false,mainRestored=false;
+var PERSIST_KEY="ziwei-birthplace-v1";
+function mainEls(){
+  return{
+    section:document.querySelector('section[aria-label="出生資料"]'),
+    date:document.querySelector('[aria-label="出生日期"]'),
+    time:document.querySelector('[aria-label="出生時間"]'),
+    select:document.querySelector('[aria-label="出生地"]'),
+    box:document.getElementById("zw-birthplace-box"),
+    localDate:document.querySelector('[aria-label="當地出生日期"]'),
+    localTime:document.querySelector('[aria-label="當地出生時間"]'),
+    note:document.getElementById("zw-birthplace-note")
+  };
+}
+function persistMain(){
+  try{
+    if(mainPlace==="taiwan")localStorage.removeItem(PERSIST_KEY);
+    else{
+      var e=mainEls();
+      localStorage.setItem(PERSIST_KEY,JSON.stringify({
+        place:mainPlace,
+        localDate:e.localDate?e.localDate.value:"",
+        localTime:e.localTime?e.localTime.value:""
+      }));
+    }
+  }catch(err){}
+}
+function syncCentre(){
+  var center=document.querySelector('section[aria-label="命盤"] .zw-center');
+  if(!center)return;
+  var el=center.querySelector(".zw-birthplace-center");
+  if(mainPlace==="taiwan"){if(el)el.remove();return;}
+  var text="出生地"+PLACE_MAP[mainPlace].label+"，已換台灣時間";
+  if(!el){
+    el=document.createElement("div");
+    el.className="zw-center-note zw-birthplace-center";
+    var school=center.querySelector(".zw-center-school");
+    if(school)center.insertBefore(el,school);else center.appendChild(el);
+  }
+  if(el.textContent!==text)el.textContent=text;
+}
+function applyMain(){
+  var e=mainEls();
+  if(!e.date||!e.time||!e.select)return;
+  if(mainPlace==="taiwan"){
+    e.date.disabled=false;e.time.disabled=false;
+    if(e.box)e.box.hidden=true;
+    if(e.note)e.note.textContent=nearBoundary(e.time.value)?BOUNDARY:"";
+    syncCentre();
+    return;
+  }
+  var localDate=e.localDate?e.localDate.value:e.date.value;
+  var localTime=e.localTime?e.localTime.value:e.time.value;
+  if(e.box)e.box.hidden=false;
+  if(!validDateTime(localDate,localTime)){
+    if(e.note)e.note.textContent="填當地出生日期與時間，會自動換成台灣時間排盤。";
+    syncCentre();
+    return;
+  }
+  var conv=convert(localDate,localTime,mainPlace);
+  mainApplying=true;
+  setNative(e.date,conv.date);
+  setNative(e.time,conv.time);
+  mainApplying=false;
+  e.date.disabled=true;e.time.disabled=true;
+  if(e.note)e.note.textContent=noteText(conv.place,localDate,localTime,conv)
+    +"上方出生日期時間為換算後的台灣時間。";
+  persistMain();
+  syncCentre();
+}
+function ensureMain(){
+  var e=mainEls();
+  if(!e.section||!e.date)return;
+  if(!e.select){
+    var grid=e.date.closest("div.grid")||e.section.querySelector(":scope > div");
+    if(!grid)return;
+    var label=document.createElement("label");
+    label.className="flex flex-col gap-1 text-sm";
+    label.innerHTML='出生地<select aria-label="出生地" class="zw-birthplace-select">'
+      +optionsHtml()+"</select>";
+    grid.appendChild(label);
+    var box=document.createElement("div");
+    box.id="zw-birthplace-box";box.className="zw-birthplace-box";box.hidden=true;
+    box.innerHTML='<div class="zw-birthplace-local">'
+      +'<label>當地出生日期（國曆）<input type="date" aria-label="當地出生日期"></label>'
+      +'<label>當地出生時間<input type="time" aria-label="當地出生時間"></label></div>';
+    grid.parentNode.insertBefore(box,grid.nextSibling);
+    var note=document.createElement("p");
+    note.id="zw-birthplace-note";note.className="zw-birthplace-note";
+    note.setAttribute("role","status");
+    box.parentNode.insertBefore(note,box.nextSibling);
+    e=mainEls();
+    e.select.value=mainPlace;
+    if(!mainRestored){
+      mainRestored=true;
+      try{
+        var saved=JSON.parse(localStorage.getItem(PERSIST_KEY)||"null");
+        if(saved&&PLACE_MAP[saved.place]&&saved.place!=="taiwan"
+          &&validDateTime(saved.localDate,saved.localTime)){
+          mainPlace=saved.place;
+          e.select.value=mainPlace;
+          e.localDate.value=saved.localDate;
+          e.localTime.value=saved.localTime;
+        }
+      }catch(err){}
+    }
+    applyMain();
+  }
+}
+
+/* ---------- 合盤甲乙 ---------- */
+var compatState={
+  "甲":{place:"taiwan",localDate:"",localTime:"12:00"},
+  "乙":{place:"taiwan",localDate:"",localTime:"12:00"}
+};
+var compatApplying={},compatInitDone=false;
+function compatEls(label){
+  return{
+    date:document.querySelector('[data-zw-cp="'+label+'-date"]'),
+    time:document.querySelector('[data-zw-cp="'+label+'-time"]'),
+    select:document.querySelector('[aria-label="'+label+'出生地"]'),
+    box:document.querySelector('[data-zw-bp-box="'+label+'"]'),
+    localDate:document.querySelector('[aria-label="'+label+'當地出生日期"]'),
+    localTime:document.querySelector('[aria-label="'+label+'當地出生時間"]'),
+    note:document.querySelector('[data-zw-bp-note="'+label+'"]')
+  };
+}
+function applyCompat(label,forceSet){
+  var st=compatState[label],e=compatEls(label);
+  if(!e.date||!e.time||!e.select)return;
+  if(st.place==="taiwan"){
+    e.date.disabled=false;e.time.disabled=false;
+    if(e.box)e.box.hidden=true;
+    if(e.note)e.note.textContent=nearBoundary(e.time.value)?BOUNDARY:"";
+    if(forceSet&&st.localDate){
+      compatApplying[label]=true;
+      setNative(e.date,st.localDate);
+      setNative(e.time,st.localTime||"12:00");
+      compatApplying[label]=false;
+    }
+    return;
+  }
+  var localDate=e.localDate&&e.localDate.value?e.localDate.value:st.localDate;
+  var localTime=e.localTime&&e.localTime.value?e.localTime.value:st.localTime;
+  st.localDate=localDate;st.localTime=localTime;
+  if(e.box)e.box.hidden=false;
+  if(!validDateTime(localDate,localTime)){
+    if(e.note)e.note.textContent="填當地出生日期與時間，會自動換成台灣時間合盤。";
+    return;
+  }
+  var conv=convert(localDate,localTime,st.place);
+  compatApplying[label]=true;
+  setNative(e.date,conv.date);
+  setNative(e.time,conv.time);
+  compatApplying[label]=false;
+  e.date.disabled=true;e.time.disabled=true;
+  if(e.note)e.note.textContent=noteText(conv.place,localDate,localTime,conv);
+}
+function ensureCompat(){
+  document.querySelectorAll(".zw-cp-person").forEach(function(person){
+    var fields=person.querySelector(".zw-cp-fields");
+    if(!fields||fields.querySelector(".zw-birthplace-select"))return;
+    var dateInput=fields.querySelector('[data-zw-cp$="-date"]');
+    if(!dateInput)return;
+    var label=dateInput.getAttribute("data-zw-cp").charAt(0);
+    var wrap=document.createElement("label");
+    wrap.className="zw-cp-field";
+    wrap.innerHTML='出生地<select aria-label="'+label+'出生地" '
+      +'class="zw-birthplace-select" data-zw-bp-label="'+label+'">'
+      +optionsHtml()+"</select>";
+    fields.appendChild(wrap);
+    var box=document.createElement("div");
+    box.className="zw-birthplace-box zw-cp-birthplace-box";
+    box.setAttribute("data-zw-bp-box",label);box.hidden=true;
+    box.innerHTML='<div class="zw-birthplace-local">'
+      +'<label>當地出生日期（國曆）<input type="date" aria-label="'+label+'當地出生日期"></label>'
+      +'<label>當地出生時間<input type="time" aria-label="'+label+'當地出生時間"></label></div>'
+      +'<p class="zw-birthplace-note" data-zw-bp-note="'+label+'" role="status"></p>';
+    fields.parentNode.insertBefore(box,fields.nextSibling);
+    var e=compatEls(label);
+    e.select.value=compatState[label].place;
+    if(e.localDate)e.localDate.value=compatState[label].localDate||"";
+    if(e.localTime)e.localTime.value=compatState[label].localTime||"12:00";
+  });
+  var wrap=document.querySelector(".zw-compat-wrap");
+  if(wrap&&!wrap.hidden&&!compatInitDone){
+    compatInitDone=true;
+    if(mainPlace!=="taiwan"){
+      var e=mainEls();
+      compatState["甲"].place=mainPlace;
+      compatState["甲"].localDate=e.localDate?e.localDate.value:"";
+      compatState["甲"].localTime=e.localTime?e.localTime.value:"12:00";
+      var ce=compatEls("甲");
+      if(ce.select)ce.select.value=mainPlace;
+      if(ce.localDate)ce.localDate.value=compatState["甲"].localDate;
+      if(ce.localTime)ce.localTime.value=compatState["甲"].localTime;
+      applyCompat("甲");
+    }
+  }
+}
+
+/* ---------- 事件 ---------- */
+document.addEventListener("change",function(ev){
+  var el=ev.target;
+  if(!el||!el.getAttribute)return;
+  if(el.getAttribute("aria-label")==="出生地"){
+    var next=el.value,e=mainEls();
+    if(next!=="taiwan"&&mainPlace==="taiwan"){
+      if(e.localDate)e.localDate.value=e.date.value;
+      if(e.localTime)e.localTime.value=e.time.value;
+    }
+    if(next==="taiwan"&&mainPlace!=="taiwan"){
+      mainPlace="taiwan";
+      mainApplying=true;
+      if(e.localDate&&e.localDate.value)setNative(e.date,e.localDate.value);
+      if(e.localTime&&e.localTime.value)setNative(e.time,e.localTime.value);
+      mainApplying=false;
+      persistMain();applyMain();return;
+    }
+    mainPlace=next;applyMain();return;
+  }
+  var bpLabel=el.getAttribute("data-zw-bp-label");
+  if(bpLabel){
+    var st=compatState[bpLabel],ce=compatEls(bpLabel),nextPlace=el.value;
+    if(nextPlace!=="taiwan"&&st.place==="taiwan"){
+      st.localDate=ce.date.value;st.localTime=ce.time.value;
+      if(ce.localDate)ce.localDate.value=st.localDate;
+      if(ce.localTime)ce.localTime.value=st.localTime;
+    }
+    if(nextPlace==="taiwan"&&st.place!=="taiwan"){
+      st.place="taiwan";applyCompat(bpLabel,true);return;
+    }
+    st.place=nextPlace;applyCompat(bpLabel);return;
+  }
+  if(el.hasAttribute&&el.hasAttribute("data-zw-cp-saved")){
+    var idx=Number(el.value);
+    setTimeout(function(){
+      try{
+        var all=JSON.parse(localStorage.getItem("ziwei-saved-charts-v1")||"[]");
+        var item=Array.isArray(all)?all[idx]:null;
+        if(!item)return;
+        var st2=compatState["乙"],ce2=compatEls("乙");
+        st2.place=PLACE_MAP[item.birthplace]?item.birthplace:"taiwan";
+        st2.localDate=item.localDate||item.date||"";
+        st2.localTime=item.localTime||item.time||"12:00";
+        if(ce2.select)ce2.select.value=st2.place;
+        if(ce2.localDate)ce2.localDate.value=st2.localDate;
+        if(ce2.localTime)ce2.localTime.value=st2.localTime;
+        applyCompat("乙",true);
+      }catch(err){}
+    },0);
+  }
+},true);
+document.addEventListener("input",function(ev){
+  var el=ev.target;
+  if(!el||!el.getAttribute)return;
+  var aria=el.getAttribute("aria-label")||"";
+  if(aria==="當地出生日期"||aria==="當地出生時間"){applyMain();return;}
+  var m=aria.match(/^([甲乙])當地出生(日期|時間)$/);
+  if(m){
+    var st=compatState[m[1]];
+    if(m[2]==="日期")st.localDate=el.value;else st.localTime=el.value;
+    applyCompat(m[1]);return;
+  }
+  /* 國外時上方欄位是台灣時間且已停用；若被程式改值，視為當地時間重新換算 */
+  if(mainPlace!=="taiwan"&&!mainApplying&&(aria==="出生日期"||aria==="出生時間")){
+    ev.stopPropagation();
+    var e=mainEls();
+    if(aria==="出生日期"&&e.localDate)e.localDate.value=el.value;
+    if(aria==="出生時間"&&e.localTime)e.localTime.value=el.value;
+    applyMain();return;
+  }
+  var cp=el.getAttribute("data-zw-cp")||"";
+  var cm=cp.match(/^([甲乙])-(date|time)$/);
+  if(cm&&compatState[cm[1]].place!=="taiwan"&&!compatApplying[cm[1]]){
+    ev.stopPropagation();
+    var ce=compatEls(cm[1]);
+    if(cm[2]==="date"){compatState[cm[1]].localDate=el.value;if(ce.localDate)ce.localDate.value=el.value;}
+    else{compatState[cm[1]].localTime=el.value;if(ce.localTime)ce.localTime.value=el.value;}
+    applyCompat(cm[1]);return;
+  }
+  if(mainPlace==="taiwan"&&aria==="出生時間")applyMain();
+},true);
+document.addEventListener("click",function(ev){
+  var t=ev.target.closest?ev.target.closest("button"):null;
+  if(!t)return;
+  if(t.id==="zw-save-btn"){
+    var e=mainEls();
+    var stash={
+      place:mainPlace,
+      localDate:mainPlace==="taiwan"?e.date.value:(e.localDate?e.localDate.value:""),
+      localTime:mainPlace==="taiwan"?e.time.value:(e.localTime?e.localTime.value:""),
+      date:e.date.value,time:e.time.value
+    };
+    setTimeout(function(){
+      try{
+        var all=JSON.parse(localStorage.getItem("ziwei-saved-charts-v1")||"[]");
+        if(!Array.isArray(all))return;
+        for(var i=0;i<all.length;i++){
+          if(all[i].date===stash.date&&all[i].time===stash.time){
+            all[i].birthplace=stash.place;
+            all[i].localDate=stash.localDate;
+            all[i].localTime=stash.localTime;
+            break;
+          }
+        }
+        localStorage.setItem("ziwei-saved-charts-v1",JSON.stringify(all));
+      }catch(err){}
+    },0);
+    return;
+  }
+  if(t.hasAttribute("data-load")){
+    var id=t.getAttribute("data-load");
+    setTimeout(function(){
+      try{
+        var all=JSON.parse(localStorage.getItem("ziwei-saved-charts-v1")||"[]");
+        var item=(Array.isArray(all)?all:[]).filter(function(a){return a.id===id;})[0];
+        if(!item)return;
+        var e2=mainEls();
+        mainPlace=PLACE_MAP[item.birthplace]?item.birthplace:"taiwan";
+        if(e2.select)e2.select.value=mainPlace;
+        if(e2.localDate)e2.localDate.value=item.localDate||item.date||"";
+        if(e2.localTime)e2.localTime.value=item.localTime||item.time||"";
+        if(mainPlace==="taiwan"){persistMain();applyMain();}
+        else applyMain();
+      }catch(err){}
+    },0);
+    return;
+  }
+  if(t.hasAttribute("data-zw-cp-use-current")){
+    setTimeout(function(){
+      var e3=mainEls(),ce=compatEls("甲");
+      compatState["甲"].place=mainPlace;
+      compatState["甲"].localDate=mainPlace==="taiwan"?e3.date.value:(e3.localDate?e3.localDate.value:"");
+      compatState["甲"].localTime=mainPlace==="taiwan"?e3.time.value:(e3.localTime?e3.localTime.value:"12:00");
+      if(ce.select)ce.select.value=mainPlace;
+      if(ce.localDate)ce.localDate.value=compatState["甲"].localDate;
+      if(ce.localTime)ce.localTime.value=compatState["甲"].localTime;
+      applyCompat("甲",true);
+    },0);
+    return;
+  }
+  if(t.hasAttribute("data-zw-cp-swap")){
+    var tmp=compatState["甲"];compatState["甲"]=compatState["乙"];compatState["乙"]=tmp;
+    setTimeout(function(){
+      ["甲","乙"].forEach(function(label){
+        var ce=compatEls(label),st=compatState[label];
+        if(ce.select)ce.select.value=st.place;
+        if(ce.localDate)ce.localDate.value=st.localDate||"";
+        if(ce.localTime)ce.localTime.value=st.localTime||"12:00";
+        applyCompat(label,true);
+      });
+    },0);
+  }
+},true);
+
+var scheduled=false;
+new MutationObserver(function(){
+  if(scheduled)return;
+  scheduled=true;
+  requestAnimationFrame(function(){
+    scheduled=false;
+    ensureMain();ensureCompat();syncCentre();
+    var e=mainEls();
+    if(mainPlace!=="taiwan"&&e.date&&!e.date.disabled)applyMain();
+    ["甲","乙"].forEach(function(label){
+      var ce=compatEls(label);
+      if(compatState[label].place!=="taiwan"&&ce.date&&!ce.date.disabled)applyCompat(label);
+    });
+  });
+}).observe(document.body,{childList:true,subtree:true});
+ensureMain();ensureCompat();syncCentre();
+})();
+</script>
 </body>
 </html>
